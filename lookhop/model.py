@@ -17,6 +17,9 @@ HEAD = [0, 1]
 IRIS = [2, 3]
 LOGIT_CLIP = 8.0
 LAPTOP, MONITOR = 1, 0
+# Percentiles of the laptop samples' head angles that count as "the laptop area";
+# trimming the extremes keeps a few stray frames from widening it.
+RANGE_PERCENTILES = (2, 98)
 
 
 def sigmoid(z):
@@ -66,7 +69,11 @@ class LogReg:
 
 
 class GazeModel:
-    def __init__(self, head: LogReg, iris: LogReg, iris_weight: float, meta: dict | None = None):
+    def __init__(self, head: LogReg, iris: LogReg, iris_weight: float, meta: dict | None = None,
+                 laptop_range: dict | None = None):
+        # {"yaw": [lo, hi], "pitch": [lo, hi]} seen on the laptop dots; None in
+        # profiles saved before this was recorded.
+        self.laptop_range = laptop_range
         self.head = head
         self.iris = iris
         self.iris_weight = iris_weight
@@ -75,7 +82,36 @@ class GazeModel:
     @classmethod
     def train(cls, X, y, iris_weight: float, meta: dict | None = None) -> "GazeModel":
         X = np.asarray(X, float)
-        return cls(LogReg.fit(X[:, HEAD], y), LogReg.fit(X[:, IRIS], y), iris_weight, meta)
+        on_laptop = X[np.asarray(y) == LAPTOP]
+        laptop_range = {FEATURE_NAMES[i]: np.percentile(on_laptop[:, i], RANGE_PERCENTILES).tolist()
+                        for i in HEAD}
+        return cls(LogReg.fit(X[:, HEAD], y), LogReg.fit(X[:, IRIS], y), iris_weight, meta,
+                   laptop_range)
+
+    def outside_laptop_range(self, features, margin: float) -> bool:
+        """True if the head is turned more than `margin` degrees past what calibration saw
+        on the laptop screen (e.g. looking down at the keyboard).
+
+        The classifier only learned laptop vs monitor, so out there it extrapolates
+        and can call it "laptop" with high confidence. Always False for profiles
+        without a recorded range.
+        """
+        if not self.laptop_range:
+            return False
+        for i in HEAD:
+            lo, hi = self.laptop_range[FEATURE_NAMES[i]]
+            if not lo - margin <= features[i] <= hi + margin:
+                return True
+        return False
+
+    def below_laptop_range(self, features, margin: float) -> bool:
+        """True if the head is pitched more than `margin` degrees further down than
+        calibration saw on the laptop (positive pitch is down): toward the keyboard.
+        Always False for profiles without a recorded range.
+        """
+        if not self.laptop_range:
+            return False
+        return bool(features[FEATURE_NAMES.index("pitch")] > self.laptop_range["pitch"][1] + margin)
 
     def logit(self, X) -> np.ndarray:
         X = np.atleast_2d(np.asarray(X, float))
@@ -93,6 +129,8 @@ class GazeModel:
             "iris": self.iris.to_dict(),
             "meta": self.meta,
         }
+        if self.laptop_range:
+            data["laptop_range"] = self.laptop_range
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         tmp.replace(path)
@@ -101,7 +139,7 @@ class GazeModel:
     def load(cls, path: Path, iris_weight: float) -> "GazeModel":
         data = json.loads(path.read_text(encoding="utf-8"))
         return cls(LogReg.from_dict(data["head"]), LogReg.from_dict(data["iris"]),
-                   iris_weight, data.get("meta", {}))
+                   iris_weight, data.get("meta", {}), data.get("laptop_range"))
 
 
 def cross_validate(X, y, groups, iris_weight: float) -> dict:

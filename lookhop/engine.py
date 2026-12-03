@@ -1,7 +1,13 @@
 """Runtime core: camera -> gaze state (laptop/monitor) -> cursor jumps.
 
 Gaze state machine (monitor is "home"):
-  - MONITOR -> LAPTOP only when p(laptop) stays >= laptop_enter_prob for laptop_dwell_ms.
+  - MONITOR -> LAPTOP only when p(laptop) stays >= laptop_enter_prob for laptop_dwell_ms
+    (laptop_dwell_typing_ms shortly after a key press). Head angles well outside what
+    calibration saw on the laptop, such as looking down at the keyboard, never count.
+    The longer hold also applies just after the head was below that area, so passing
+    the laptop on the way back up from the keyboard doesn't count.
+    These keyboard-glance checks apply only when the monitor is arranged above the
+    laptop; with other layouts only laptop_dwell_ms applies.
   - LAPTOP -> MONITOR when p(laptop) stays <= laptop_exit_prob for monitor_dwell_ms,
     or when no face is seen for no_face_to_monitor_ms (looking away from the
     camera almost always means looking at the monitor).
@@ -41,6 +47,9 @@ SMOOTHING = 0.65           # weight of the newest frame in p(laptop)
 QUICK_NO_FACE_MS = 150     # quick jump: face gone this long counts as "monitor"
 FRESH_FRAME_S = 0.3        # quick jump: only trust a frame this recent
 PREVIEW_WIDTH = 320
+TYPING_RECENT_S = 1.5      # input this recent means "typing": use laptop_dwell_typing_ms
+BELOW_RECENT_S = 1.0       # so does a look that starts this soon after the head was below the laptop
+RANGE_LOG_INTERVAL_S = 5.0  # at most one "outside the laptop area" log line per this
 
 
 class Engine:
@@ -82,10 +91,15 @@ class Engine:
         self._pending_since = 0.0
         self._no_face_since: float | None = None
         self._p_time = 0.0
+        self._outside_laptop = False  # latest frame is past the calibrated laptop area
+        self._range_logged_at = float("-inf")
+        self._below_laptop_at = float("-inf")  # last frame pitched below the laptop area
         self._last_key_time = 0.0   # last keyboard/click/wheel input (not mouse movement)
         self._jumped_at = 0.0
         self._last_pos: dict[str, tuple[int, int]] = {}
         self._threads: list[threading.Thread] = []
+        self._monitor_above = False  # enables the keyboard-glance checks
+        self._update_layout(list_screens())
 
         self.reload_model()
 
@@ -195,6 +209,29 @@ class Engine:
         """True while the typing guard says a key was pressed recently."""
         return (self.cfg.typing_guard
                 and (now - self._last_key_time) * 1000 < self.cfg.typing_guard_ms)
+
+    def _update_layout(self, screens) -> None:
+        """Note whether the monitor is above the laptop. Only then does a glance at
+        the keyboard continue in the direction of the laptop screen."""
+        laptop, monitor = resolve_roles(screens, self.cfg.laptop_display)
+        above = monitor is not None and monitor.bottom <= laptop.top
+        if above != self._monitor_above:
+            self._monitor_above = above
+            log.info("Keyboard-glance checks %s (monitor %s the laptop)",
+                     "on" if above else "off", "above" if above else "not above")
+
+    def _laptop_dwell_ms(self, look_started: float) -> int:
+        """How long a look at the laptop must hold: longer if there was keyboard input
+        shortly before the look started (or during it), or if the head had just been
+        below the laptop area. Only when the monitor is above the laptop."""
+        cfg = self.cfg
+        if not self._monitor_above:
+            return cfg.laptop_dwell_ms
+        # Measured from the start of the look, so the hold can't shrink while it runs.
+        if (look_started - self._last_key_time < TYPING_RECENT_S
+                or look_started - self._below_laptop_at < BELOW_RECENT_S):
+            return max(cfg.laptop_dwell_ms, cfg.laptop_dwell_typing_ms)
+        return cfg.laptop_dwell_ms
 
     def _reset_gaze(self) -> None:
         """Forget the gaze state and go back to 'monitor'."""
@@ -338,6 +375,18 @@ class Engine:
             else:
                 wanted = MONITOR if self.p_smooth <= cfg.laptop_exit_prob else LAPTOP
 
+            if self._monitor_above and model.below_laptop_range(feats, cfg.laptop_range_margin_deg):
+                self._below_laptop_at = now
+            self._outside_laptop = (self._monitor_above
+                                    and model.outside_laptop_range(feats, cfg.laptop_range_margin_deg))
+            if self._outside_laptop and self.state == MONITOR and wanted == LAPTOP:
+                wanted = MONITOR  # e.g. looking at the keyboard: stay where we are
+                if now - self._range_logged_at >= RANGE_LOG_INTERVAL_S:
+                    self._range_logged_at = now
+                    log.info("Ignoring look outside the calibrated laptop area "
+                             "(yaw %.1f, pitch %.1f; calibrated %s, margin %.1f)",
+                             feats[0], feats[1], model.laptop_range, cfg.laptop_range_margin_deg)
+
             if wanted == self.state:
                 self._pending = None
                 if face_changed:
@@ -346,7 +395,8 @@ class Engine:
             if self._pending != wanted:
                 self._pending = wanted
                 self._pending_since = now
-            dwell = cfg.laptop_dwell_ms if wanted == LAPTOP else cfg.monitor_dwell_ms
+            dwell = (self._laptop_dwell_ms(self._pending_since) if wanted == LAPTOP
+                     else cfg.monitor_dwell_ms)
             if (now - self._pending_since) * 1000 >= dwell:
                 self._transition(wanted, f"p={self.p_smooth:.2f}")
             elif face_changed:
@@ -389,6 +439,7 @@ class Engine:
                 continue
             if now - screens_at > 2.0:  # displays can be plugged in/out
                 screens, screens_at = list_screens(), now
+                self._update_layout(screens)  # also picks up a changed laptop_display
 
             # instant mode: a jump held back by typing / a held button fires as
             # soon as that's over, provided the gaze still points there.
@@ -477,7 +528,7 @@ class Engine:
             if self.model is None or self.paused:
                 return False
             if self.face and now - self._p_time <= FRESH_FRAME_S:
-                if self.p_laptop >= cfg.quick_jump_prob:
+                if self.p_laptop >= cfg.quick_jump_prob and not self._outside_laptop:
                     role = LAPTOP
                 elif self.p_laptop <= 1 - cfg.quick_jump_prob:
                     role = MONITOR

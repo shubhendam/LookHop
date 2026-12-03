@@ -159,6 +159,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 | `fps` / `idle_fps` | 15 / 5 | Analysis rate with / without a face in view |
 | `laptop_enter_prob` / `laptop_exit_prob` | 0.70 / 0.35 | Switching thresholds (hysteresis) |
 | `laptop_dwell_ms` / `monitor_dwell_ms` | 150 / 200 | How long a look must hold before it counts |
+| `laptop_dwell_typing_ms` | 600 | Only with the monitor arranged above the laptop: hold before the laptop for looks that start within 1.5 s of keyboard (or click / scroll) input, or have input during them, and for looks that start within 1 s of your head being below the laptop area (on the way back up from the keys) |
+| `laptop_range_margin_deg` | 5 | Only with the monitor arranged above the laptop: how far (degrees) your head may turn past what calibration saw on the laptop and still count as looking at it. Recalibrate once to record that area |
 | `no_face_to_monitor_ms` | 500 | Face lost this long means monitor |
 | `move_start_gap_ms` | 150 | Mouse mode: mouse must be still this long before a move counts as reaching for it |
 | `iris_weight` / `iris_weight_glasses` | 0.5 / 0.2 | Iris vote relative to head pose |
@@ -172,6 +174,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 <summary><b>Troubleshooting</b></summary>
 
 - **Jumps on a quick glance:** raise *Hold before laptop* (Tuning tab).
+- **Jumps to the laptop when you look at the keyboard (monitor above the laptop):** check your display arrangement in the OS settings shows the monitor above, and recalibrate once (older calibrations don't record the laptop area). Then lower *Laptop area margin*, or raise *Hold before laptop (typing)*.
+- **Won't jump to the laptop although you're looking at it (monitor above the laptop):** raise *Laptop area margin*, or recalibrate sitting how you normally work.
 - **Feels slow:** lower the hold times or raise *Analysis rate*; the live view shows the real fps and ms/frame.
 - **Tray icon is amber / "Camera unavailable":** another app (Teams, Zoom) is using the webcam. LookHop retries every few seconds, or press Ctrl+Alt+G (Ctrl+Option+G on macOS) to pause it during calls.
 - **Accuracy dropped:** recalibrate after moving the monitor, changing seats or changing lighting.

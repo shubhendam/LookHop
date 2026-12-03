@@ -68,12 +68,27 @@ def selftest() -> int:
         root.destroy()
         return f"Tk {v}"
 
+    def gaze_range():
+        from lookhop.model import LAPTOP, MONITOR, GazeModel
+        # Made-up calibration, monitor above laptop (a higher pitch is further down).
+        spread = np.linspace(-4, 4, 40)
+        pose = lambda pitch: np.column_stack([spread[::-1] / 2, pitch + spread, spread / 400 + .5, spread / 400])
+        model = GazeModel.train(np.vstack([pose(-10), pose(-25)]), [LAPTOP] * 40 + [MONITOR] * 40, 0.5)
+        laptop, keyboard = (0, -10, 0.5, 0), (0, 8, 0.5, 0)
+        assert model.p_laptop(keyboard) > 0.9, "classifier alone should call the keyboard 'laptop'"
+        assert not model.outside_laptop_range(laptop, 5), "laptop look rejected"
+        assert model.outside_laptop_range(keyboard, 5), "keyboard look accepted"
+        model.laptop_range = None  # calibration saved before the range was recorded
+        assert not model.outside_laptop_range(keyboard, 5), "old calibration must ignore nothing"
+        return "laptop look kept, keyboard look ignored"
+
     step("version", lambda: __version__)
     step("platform", lambda: f"{plat.NAME} supported={plat.SUPPORTED}")
     step("opencv", lambda: __import__("cv2").__version__)
     step("mediapipe", lambda: __import__("mediapipe").__version__)
     step("face tracker", tracker)
     step("tkinter", tk)
+    step("gaze range", gaze_range)
     step("pystray", lambda: __import__("pystray").Icon.__module__)
     if plat.SUPPORTED:
         step("screens", lambda: [(s.name, s.width, s.height) for s in plat.list_screens()])

@@ -284,6 +284,8 @@ class ControlPanel:
             ("idle_fps", "Rate with no face", 1, 15, 1, lambda v: f"{v:.0f} fps"),
             ("laptop_dwell_ms", "Hold before laptop", 0, 800, 10, ms),
             ("monitor_dwell_ms", "Hold before monitor", 0, 800, 10, ms),
+            ("laptop_dwell_typing_ms", "Hold before laptop (typing)", 0, 2000, 50, ms),
+            ("laptop_range_margin_deg", "Laptop area margin", 0, 20, 1, lambda v: f"{v:.0f}°"),
             ("no_face_to_monitor_ms", "Face lost → monitor", 100, 2000, 50, ms),
             ("move_start_gap_ms", "Mouse still before move", 0, 500, 10, ms),
             ("typing_guard_ms", "Typing pause before jump", 100, 2000, 50, ms),

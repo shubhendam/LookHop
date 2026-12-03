@@ -72,7 +72,8 @@ _V2_DEFAULTS = {"mode": ("mouse_move", "instant"), "warp_to": ("center", "last")
 # Settings the control panel's "Reset tuning" restores.
 TUNING_KEYS = ("fps", "idle_fps", "laptop_enter_prob", "laptop_exit_prob", "laptop_dwell_ms",
                "monitor_dwell_ms", "no_face_to_monitor_ms", "move_start_gap_ms",
-               "quick_jump_prob", "typing_guard_ms", "iris_weight", "iris_weight_glasses")
+               "quick_jump_prob", "typing_guard_ms", "laptop_dwell_typing_ms",
+               "laptop_range_margin_deg", "iris_weight", "iris_weight_glasses")
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +119,14 @@ class Config:
     laptop_exit_prob: float = 0.35
     laptop_dwell_ms: int = 150        # must look at laptop this long
     monitor_dwell_ms: int = 200       # must look at monitor this long
+    # The next two settings apply only when the monitor is above the laptop.
+    # Looks at the keyboard mostly happen mid-typing, so for a moment after a key
+    # press, or after the head was below the laptop area, the laptop needs a longer
+    # hold (never shorter than laptop_dwell_ms).
+    laptop_dwell_typing_ms: int = 600
+    # Head angles further than this past what calibration saw on the laptop don't
+    # count as looking at it (needs a calibration that recorded the range).
+    laptop_range_margin_deg: float = 5.0
     no_face_to_monitor_ms: int = 500  # face lost this long => monitor
     # mouse_move mode: the mouse must have been still for this long before a
     # movement counts as "reaching for the mouse". Stops jumps while you are
